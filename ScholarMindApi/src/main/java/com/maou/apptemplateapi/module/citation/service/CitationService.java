@@ -119,8 +119,19 @@ public class CitationService {
     }
 
     public String exportText(String styleCode) {
+        return exportText(styleCode, null);
+    }
+
+    public String exportText(String styleCode, Long literatureId) {
         CurrentUser currentUser = CurrentUserProvider.require();
         CitationStyle style = CitationStyle.fromCode(styleCode);
+        if (literatureId != null) {
+            Literature literature = literatureService.requireReadableLiterature(literatureId, currentUser, "citation-export");
+            String citationText = citationFormatter.format(literature, style);
+            log.info("literature citation export generated, scenario=citation-export, literatureId={}, userId={}, style={}, recordCount=1",
+                    literatureId, currentUser.getId(), style.name());
+            return exportHeader(style, 1) + System.lineSeparator() + "[1] " + citationText;
+        }
         List<CitationRecord> records = citationRecordMapper.selectList(new LambdaQueryWrapper<CitationRecord>()
                 .eq(CitationRecord::getUserId, currentUser.getId())
                 .eq(CitationRecord::getCitationStyle, style.name())
@@ -129,10 +140,7 @@ public class CitationService {
                 .orderByAsc(CitationRecord::getId)
                 .last("limit " + MAX_EXPORT_RECORDS));
 
-        StringBuilder builder = new StringBuilder();
-        builder.append("参考文献（").append(style.getLabel()).append("）").append(System.lineSeparator());
-        builder.append("导出时间: ").append(LocalDateTime.now().format(EXPORT_TIME_FORMAT)).append(System.lineSeparator());
-        builder.append("条目数: ").append(records.size()).append(System.lineSeparator());
+        StringBuilder builder = new StringBuilder(exportHeader(style, records.size()));
         if (records.isEmpty()) {
             builder.append(System.lineSeparator()).append("（暂无该格式的引用收藏）");
         } else {
@@ -145,6 +153,12 @@ public class CitationService {
         log.info("citation export generated, scenario=citation-export, userId={}, style={}, recordCount={}",
                 currentUser.getId(), style.name(), records.size());
         return builder.toString();
+    }
+
+    private String exportHeader(CitationStyle style, int count) {
+        return "参考文献（" + style.getLabel() + "）" + System.lineSeparator()
+                + "导出时间: " + LocalDateTime.now().format(EXPORT_TIME_FORMAT) + System.lineSeparator()
+                + "条目数: " + count + System.lineSeparator();
     }
 
     private Map<Long, Literature> loadLiteratures(List<Long> literatureIds) {

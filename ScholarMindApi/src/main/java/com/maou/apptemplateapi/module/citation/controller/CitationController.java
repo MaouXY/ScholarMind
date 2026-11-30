@@ -43,13 +43,15 @@ public class CitationController {
     }
 
     /**
-     * 导出参考文献列表：直接返回 text/plain 附件，前端可直接下载为文件。
+     * 指定 literatureId 时即时导出本篇引用；未指定时导出当前用户同格式的收藏列表。
      */
     @GetMapping("/export")
-    public ResponseEntity<byte[]> export(@RequestParam(defaultValue = "GB_T_7714") String style) {
+    public ResponseEntity<byte[]> export(
+            @RequestParam(defaultValue = "GB_T_7714") String style,
+            @RequestParam(required = false) Long literatureId) {
         CitationStyle citationStyle = CitationStyle.fromCode(style);
-        byte[] content = citationService.exportText(citationStyle.name()).getBytes(StandardCharsets.UTF_8);
-        String filename = "references-" + citationStyle.name() + ".txt";
+        byte[] content = citationService.exportText(citationStyle.name(), literatureId).getBytes(StandardCharsets.UTF_8);
+        String filename = "references-" + (literatureId == null ? "" : literatureId + "-") + citationStyle.name() + ".txt";
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION,
                         ContentDisposition.attachment().filename(filename, StandardCharsets.UTF_8).build().toString())

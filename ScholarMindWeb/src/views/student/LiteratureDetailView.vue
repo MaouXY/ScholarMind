@@ -350,8 +350,10 @@ async function removeCitation(record: CitationRecord) {
   }
 }
 
-/** 按当前选中格式导出参考文献附件（blob + Authorization） */
+/** 按当前选中格式导出本篇引用，无需预先收藏。 */
 async function exportReferences() {
+  const id = literature.value?.id ?? literatureId.value
+  if (!id) return
   const item = activeCitation.value
   if (!item) {
     ElMessage.warning('请先选择一种引用格式')
@@ -363,8 +365,10 @@ async function exportReferences() {
     const fileName = await downloadCitationReferences(
       item.style,
       item.styleLabel,
+      id,
+      literature.value?.title,
     )
-    ElMessage.success(`已导出参考文献：${fileName}`)
+    ElMessage.success(`已导出本篇引用：${fileName}`)
   } catch (error) {
     console.error(
       'citation export failed, scenario=citation-export, literatureId=%s, style=%s',
@@ -372,7 +376,7 @@ async function exportReferences() {
       item.style,
       error,
     )
-    ElMessage.error('导出参考文献失败，请稍后重试')
+    ElMessage.error(error instanceof Error ? error.message : '导出本篇引用失败，请稍后重试')
   } finally {
     citationExporting.value = false
   }
@@ -672,7 +676,7 @@ async function downloadOriginal() {
               :loading="citationExporting"
               @click="exportReferences"
             >
-              导出参考文献（{{ activeCitation?.styleLabel || '未选择格式' }}）
+              导出本篇引用（{{ activeCitation?.styleLabel || '未选择格式' }}）
             </el-button>
           </div>
 

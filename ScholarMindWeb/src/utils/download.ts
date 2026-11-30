@@ -1,6 +1,6 @@
 import axios, { type AxiosResponse } from 'axios'
 
-import type { LiteratureDownloadTicket } from '@/types/literature'
+import type { Id, LiteratureDownloadTicket } from '@/types/literature'
 import { getToken } from '@/utils/storage'
 
 /**
@@ -74,6 +74,14 @@ export async function downloadAuthenticatedBlob(
     headers: authHeaders(),
   })
 
+  // 业务错误也可能返回 HTTP 200，不能把 JSON 错误保存成引用附件。
+  if (response.data.type.includes('json')) {
+    const payload = JSON.parse(await response.data.text()) as { message?: string; code?: number }
+    console.error('download rejected, scenario=authenticated-download, url=%s, params=%o, code=%s, message=%s',
+      url, params, payload.code, payload.message)
+    throw new Error(payload.message || '文件导出失败')
+  }
+
   const resolved = sanitizeFileName(
     filename || resolveDownloadFileName(response.headers, fallbackFileName),
     fallbackFileName,
@@ -97,12 +105,18 @@ export async function downloadAuthenticatedBlob(
   return resolved
 }
 
-/** 导出参考文献附件（GET /citations/export?style=xxx，text/plain） */
-export function downloadCitationReferences(style: string, styleLabel?: string) {
+/** 指定文献时导出本篇即时引用，未指定时导出当前用户已收藏的同格式引用。 */
+export function downloadCitationReferences(
+  style: string,
+  styleLabel?: string,
+  literatureId?: Id,
+  literatureTitle?: string,
+) {
+  const filePrefix = literatureId ? literatureTitle || String(literatureId) : ''
   return downloadAuthenticatedBlob(
     '/citations/export',
-    { style },
-    `${stripExtension(styleLabel || style)}-参考文献.txt`,
+    { style, literatureId },
+    `${filePrefix ? `${filePrefix}-` : ''}${stripExtension(styleLabel || style)}-参考文献.txt`,
     `references-${style}.txt`,
   )
 }
