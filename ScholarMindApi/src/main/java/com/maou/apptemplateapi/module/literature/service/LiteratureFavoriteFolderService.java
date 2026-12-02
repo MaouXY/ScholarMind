@@ -37,6 +37,9 @@ public class LiteratureFavoriteFolderService {
     /** 未分类的哨兵值：前端传 0 或空表示不指定收藏夹 */
     private static final Long UNCLASSIFIED = 0L;
 
+    /** 首次收藏时自动创建的收藏夹名称 */
+    private static final String DEFAULT_FOLDER_NAME = "默认收藏夹";
+
     private final LiteratureFavoriteFolderMapper folderMapper;
     private final LiteratureFavoriteMapper favoriteMapper;
 
@@ -110,7 +113,10 @@ public class LiteratureFavoriteFolderService {
                 .eq(LiteratureFavorite::getUserId, currentUser.getId())
                 .eq(LiteratureFavorite::getFolderId, id)
                 .set(LiteratureFavorite::getFolderId, null));
-        folderMapper.deleteById(id);
+        // 物理删除而不是逻辑删除：唯一索引是 (user_id, name, deleted)，逻辑删除会把 deleted 置 1，
+        // 「建同名夹 → 删 → 再建同名夹 → 再删」的第二次删夹就会与上一轮的 deleted=1 行冲突（HTTP 500）。
+        // 收藏夹只是分组标签，无需留痕；按 (user_id, name) 删除可连历史残留行一起清掉。
+        folderMapper.hardDeleteByUserAndName(currentUser.getId(), folder.getName());
         log.info("favorite folder deleted, scenario=favorite-folder-delete, userId={}, folderId={}, detachedFavorites={}",
                 currentUser.getId(), folder.getId(), detached);
     }
@@ -151,25 +157,41 @@ public class LiteratureFavoriteFolderService {
         if (folderId != null && !UNCLASSIFIED.equals(folderId)) {
             return requireOwnFolder(folderId, userId, "literature-favorite-create").getId();
         }
-        LiteratureFavoriteFolder defaultFolder = folderMapper.selectOne(
-                new LambdaQueryWrapper<LiteratureFavoriteFolder>()
-                        .eq(LiteratureFavoriteFolder::getUserId, userId)
-                        .eq(LiteratureFavoriteFolder::getDeleted, 0)
-                        .orderByAsc(LiteratureFavoriteFolder::getSort)
-                        .orderByAsc(LiteratureFavoriteFolder::getId)
-                        .last("limit 1"));
+        LiteratureFavoriteFolder defaultFolder = firstFolder(userId);
         if (defaultFolder != null) {
             return defaultFolder.getId();
         }
         LiteratureFavoriteFolder created = new LiteratureFavoriteFolder();
         created.setUserId(userId);
-        created.setName("默认收藏夹");
+        created.setName(DEFAULT_FOLDER_NAME);
         created.setDescription("首次收藏时自动创建");
         created.setSort(0);
-        folderMapper.insert(created);
+        try {
+            folderMapper.insert(created);
+        } catch (DuplicateKeyException exception) {
+            // 并发首次收藏：两个请求同时判定「该用户还没有收藏夹」，后到者命中唯一索引。
+            // 这里回读先创建者的夹，不把可恢复的并发写升级成 500。
+            LiteratureFavoriteFolder concurrent = firstFolder(userId);
+            if (concurrent == null) {
+                throw exception;
+            }
+            log.warn("default favorite folder created concurrently, scenario=literature-favorite-create, "
+                    + "userId={}, folderId={}", userId, concurrent.getId());
+            return concurrent.getId();
+        }
         log.info("default favorite folder created, scenario=literature-favorite-create, userId={}, folderId={}",
                 userId, created.getId());
         return created.getId();
+    }
+
+    /** 取该用户排序最靠前的一个收藏夹（并发建默认夹时也用它回读），没有则返回 null。 */
+    private LiteratureFavoriteFolder firstFolder(Long userId) {
+        return folderMapper.selectOne(new LambdaQueryWrapper<LiteratureFavoriteFolder>()
+                .eq(LiteratureFavoriteFolder::getUserId, userId)
+                .eq(LiteratureFavoriteFolder::getDeleted, 0)
+                .orderByAsc(LiteratureFavoriteFolder::getSort)
+                .orderByAsc(LiteratureFavoriteFolder::getId)
+                .last("limit 1"));
     }
 
     /** 校验收藏夹归属当前用户，返回实体。 */

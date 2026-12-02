@@ -364,6 +364,35 @@ class LiteratureMainFlowIntegrationTest {
     }
 
     @Test
+    @DisplayName("回归：同名收藏夹反复建/删不得抛唯一索引异常（客户反馈的 500）")
+    void favoriteFolder_repeatedCreateDeleteWithSameNameIsStable() {
+        LiteratureResponse literature = createAsAdmin("收藏夹反复建删测试文献");
+        authenticate(STUDENT_A_ID, UserRole.STUDENT);
+
+        // 唯一索引是 (user_id, name, deleted)：逻辑删除会把 deleted 置 1，
+        // 「建同名夹 → 删 → 再建同名夹 → 再删」的第二次删夹就会与上一轮遗留的 deleted=1 行冲突
+        // （DuplicateKeyException -> HTTP 500）。修复后删夹为物理删除，任意轮次都应稳定。
+        for (int round = 1; round <= 3; round++) {
+            FavoriteFolderResponse folder = favoriteFolderService.create(new FavoriteFolderRequest("反复建删夹", null, 0));
+            favoriteService.favorite(literature.id(), folder.id());
+            assertEquals(1, favoriteService.list(1, 10, folder.id()).getItems().size(),
+                    "第 " + round + " 轮收藏后应落在该夹");
+
+            favoriteFolderService.delete(folder.id());
+            assertTrue(favoriteFolderService.list().stream().noneMatch(item -> item.id().equals(folder.id())),
+                    "第 " + round + " 轮删夹后列表不应再有该夹");
+            assertEquals(1, favoriteService.list(1, 10, 0L).getItems().size(),
+                    "第 " + round + " 轮删夹后收藏应退回未分类");
+
+            favoriteService.unfavorite(literature.id());
+        }
+        // 反复建删后同名夹仍可重建，说明唯一索引没有被历史残留行占住
+        FavoriteFolderResponse rebuilt = favoriteFolderService.create(new FavoriteFolderRequest("反复建删夹", null, 0));
+        assertNotNull(rebuilt.id());
+        assertEquals(0, rebuilt.favoriteCount());
+    }
+
+    @Test
     @DisplayName("收藏夹：不能操作别人的收藏夹")
     void favoriteFolder_deniesOtherUsersFolder() {
         LiteratureResponse literature = createAsAdmin("收藏夹越权测试文献");

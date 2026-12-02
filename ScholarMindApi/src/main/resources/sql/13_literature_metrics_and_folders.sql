@@ -128,7 +128,9 @@ CREATE TABLE IF NOT EXISTS literature_favorite_folder (
     updated_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     deleted     TINYINT      NOT NULL DEFAULT 0,
     PRIMARY KEY (id),
-    -- 同一用户下收藏夹不重名（逻辑删除后允许重建同名夹）
+    -- 同一用户下收藏夹不重名；删夹由应用层物理删除（见 LiteratureFavoriteFolderMapper），
+    -- 因此「建 → 删 → 再建同名夹」始终可用。deleted 进唯一索引只为兼容历史逻辑删除残留行：
+    -- 若删夹也走逻辑删除，第二次删同名夹会把 deleted 再置 1，与上一轮残留行冲突（HTTP 500）。
     UNIQUE KEY uk_favorite_folder_user_name_deleted (user_id, name, deleted),
     KEY idx_favorite_folder_user (user_id, sort)
 ) ENGINE = InnoDB
